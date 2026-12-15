@@ -15,16 +15,16 @@ services:
       - key: ACCESS_PASSWORD
         sync: false
   - type: web
-    name: nimbus-us-east
+    name: nimbus-us-central
     runtime: node
     rootDir: nimbus
     plan: free
-    region: virginia
+    region: ohio
     buildCommand: npm install
     startCommand: node server.js
     envVars:
       - key: SERVER_NAME
-        value: USA East (Virginia)
+        value: USA Central (Ohio)
       - key: ACCESS_PASSWORD
         sync: false
   - type: web
