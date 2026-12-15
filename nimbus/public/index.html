@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nimbus</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%236c7bff'/%3E%3Cpath d='M9 20a5 5 0 0 1 1-9.9A6 6 0 0 1 21.5 11 4.5 4.5 0 0 1 22 20z' fill='white'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#0f1220; --bar:#161a2c; --tab:#1d2238; --tab-on:#262c47; --line:#2a3050;
+  --text:#e8eaf6; --muted:#8e95bd; --accent:#6c7bff; --accent2:#8f6cff; --good:#38d39f; --bad:#ff6b81; --warn:#ffc65c;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+button{font:inherit;color:inherit}
+.app{display:flex;flex-direction:column;height:100%}
+
+/* tab strip */
+.tabs{display:flex;align-items:flex-end;gap:4px;padding:8px 8px 0;background:var(--bar);overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{display:flex;align-items:center;gap:8px;min-width:120px;max-width:220px;flex:1 1 180px;height:34px;padding:0 8px 0 12px;
+  background:var(--tab);border-radius:10px 10px 0 0;cursor:pointer;color:var(--muted);user-select:none}
+.tab.on{background:var(--tab-on);color:var(--text)}
+.tab .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab .x{border:0;background:none;width:20px;height:20px;border-radius:6px;cursor:pointer;opacity:.6;line-height:1}
+.tab .x:hover{background:#ffffff1a;opacity:1}
+.tab .dot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}
+.tab.loading .dot{animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.newtab{border:0;background:none;width:32px;height:32px;border-radius:8px;cursor:pointer;font-size:20px;color:var(--muted);flex:none}
+.newtab:hover{background:#ffffff12;color:var(--text)}
+
+/* toolbar */
+.toolbar{display:flex;align-items:center;gap:6px;padding:8px;background:var(--tab-on);border-bottom:1px solid var(--line)}
+.ib{border:0;background:none;width:34px;height:34px;border-radius:9px;cursor:pointer;display:grid;place-items:center;color:var(--text);flex:none}
+.ib:hover{background:#ffffff14}
+.ib.on{color:var(--accent)}
+.ib svg{width:18px;height:18px}
+.addr{flex:1;display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;background:var(--bg);border:1px solid var(--line);border-radius:18px;min-width:0}
+.addr:focus-within{border-color:var(--accent)}
+.addr input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--text);font-size:14px}
+.lock{color:var(--good);font-size:12px;display:flex;align-items:center;gap:4px;white-space:nowrap}
+.server-btn{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border:1px solid var(--line);background:var(--bg);border-radius:17px;cursor:pointer;white-space:nowrap;flex:none}
+.server-btn:hover{border-color:var(--accent)}
+.sdot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
+.sdot.ok{background:var(--good)}.sdot.down{background:var(--bad)}.sdot.wait{background:var(--warn)}
+
+/* pages */
+.views{position:relative;flex:1;background:#fff}
+.views iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;display:none}
+.views iframe.on{display:block}
+.ntp{position:absolute;inset:0;display:none;overflow:auto;background:radial-gradient(1200px 600px at 50% -10%,#2a2f5a 0%,var(--bg) 60%)}
+.ntp.on{display:block}
+.ntp-inner{max-width:720px;margin:0 auto;padding:12vh 24px 40px;text-align:center}
+.logo{display:inline-flex;align-items:center;gap:12px;font-size:40px;font-weight:700;letter-spacing:-.5px}
+.logo .orb{width:48px;height:48px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;box-shadow:0 8px 30px #6c7bff55}
+.tag{color:var(--muted);margin:8px 0 28px}
+.big{display:flex;align-items:center;gap:10px;background:var(--bar);border:1px solid var(--line);border-radius:28px;padding:6px 6px 6px 20px;box-shadow:0 10px 40px #0006}
+.big:focus-within{border-color:var(--accent)}
+.big input{flex:1;background:none;border:0;outline:0;color:var(--text);font-size:17px;height:44px;min-width:0}
+.go{border:0;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-weight:600;height:44px;padding:0 22px;border-radius:22px;cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:18px 0 6px}
+.chip{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bar);border-radius:20px;padding:7px 14px;cursor:pointer;color:var(--muted)}
+.chip.on{border-color:var(--accent);color:var(--text);background:#6c7bff22}
+.chip input{accent-color:var(--accent);margin:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:12px;margin-top:34px}
+.tile{position:relative;background:var(--bar);border:1px solid var(--line);border-radius:14px;padding:16px 8px 12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:8px}
+.tile:hover{border-color:var(--accent)}
+.tile .fav{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-weight:700;font-size:16px;color:#fff}
+.tile .nm{font-size:12px;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .del{position:absolute;top:4px;right:4px;border:0;background:none;color:var(--muted);cursor:pointer;opacity:0;width:20px;height:20px;border-radius:6px}
+.tile:hover .del{opacity:1}
+.note{color:var(--muted);font-size:12px;margin-top:30px}
+
+/* popovers / modal */
+.pop{position:absolute;z-index:20;background:var(--bar);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 50px #000a;padding:8px;min-width:280px;display:none}
+.pop.on{display:block}
+.pop h4{margin:6px 10px 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.srow{display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer}
+.srow:hover{background:#ffffff0d}
+.srow.on{background:#6c7bff22}
+.srow .nm{flex:1}
+.srow .ms{color:var(--muted);font-size:12px}
+.prow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px;border-radius:10px}
+.prow small{display:block;color:var(--muted)}
+.sw{position:relative;width:40px;height:22px;flex:none}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;background:#39406a;border-radius:11px;cursor:pointer;transition:.2s}
+.sw span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.sw input:checked+span{background:var(--accent)}
+.sw input:checked+span:before{transform:translateX(18px)}
+.linkbtn{width:100%;text-align:left;border:0;background:none;padding:10px;border-radius:10px;cursor:pointer;color:var(--accent)}
+.linkbtn:hover{background:#ffffff0d}
+.modal-bg{position:fixed;inset:0;background:#0009;display:none;place-items:center;z-index:30}
+.modal-bg.on{display:grid}
+.modal{background:var(--bar);border:1px solid var(--line);border-radius:16px;width:min(560px,92vw);max-height:86vh;overflow:auto;padding:22px}
+.modal h3{margin:0 0 4px}
+.modal p{color:var(--muted);margin:0 0 16px}
+.mrow{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.mrow .nm{flex:1;min-width:0}
+.mrow .nm small{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.field{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.field input{flex:1;min-width:140px;height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.btn{height:38px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--tab-on);cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.danger{color:var(--bad)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#232945;border:1px solid var(--line);padding:10px 16px;border-radius:12px;opacity:0;transition:.25s;pointer-events:none;z-index:40}
+.toast.on{opacity:1;transform:translateX(-50%)}
+@media (max-width:640px){.server-btn .lbl{display:none}.hide-sm{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="tabs" id="tabs"></div>
+  <div class="toolbar">
+    <button class="ib" id="back" title="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <button class="ib" id="fwd" title="Forward"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button class="ib" id="reload" title="Reload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+    <button class="ib hide-sm" id="home" title="New tab page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></button>
+    <form class="addr" id="addrForm" autocomplete="off">
+      <span class="lock" id="lock" title="Going through your Nimbus server">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3z"/></svg>
+        <span class="hide-sm">Protected</span>
+      </span>
+      <input id="addr" placeholder="Search or enter a web address" spellcheck="false">
+    </form>
+    <button class="ib" id="star" title="Bookmark this page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z"/></svg></button>
+    <button class="server-btn" id="serverBtn" title="Choose server"><span class="sdot" id="sdot"></span><span class="lbl" id="serverLbl">Server</span></button>
+    <button class="ib" id="shield" title="Privacy options"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/></svg></button>
+    <button class="ib hide-sm" id="full" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  </div>
+  <div class="views" id="views"></div>
+</div>
+
+<div class="pop" id="serverPop">
+  <h4>Server location</h4>
+  <div id="serverList"></div>
+  <button class="linkbtn" id="checkIp">Check what IP websites see</button>
+  <button class="linkbtn" id="manage">Add or manage servers…</button>
+</div>
+
+<div class="pop" id="shieldPop">
+  <h4>Privacy options</h4>
+  <label class="prow"><div>Remove scripts<small>Faster, safer pages. Some sites won't work.</small></div><span class="sw"><input type="checkbox" id="optS"><span></span></span></label>
+  <label class="prow"><div>Block cookies<small>Sites can't remember you. Logins won't stick.</small></div><span class="sw"><input type="checkbox" id="optC"><span></span></span></label>
+  <button class="linkbtn" id="clearData">Close all tabs and start fresh</button>
+</div>
+
+<div class="modal-bg" id="modalBg">
+  <div class="modal">
+    <h3>Servers</h3>
+    <p>Each server is a copy of Nimbus running in a different place. Add the web address of every copy you set up, and you can switch between them here.</p>
+    <div id="mList"></div>
+    <div class="field">
+      <input id="mName" placeholder="Name (e.g. Germany)">
+      <input id="mUrl" placeholder="https://your-server.onrender.com">
+      <button class="btn primary" id="mAdd">Add</button>
+    </div>
+    <div class="field" style="justify-content:flex-end"><button class="btn" id="mClose">Done</button></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+'use strict';
+var $ = function(id){ return document.getElementById(id); };
+var SEARCH = 'https://html.duckduckgo.com/html/?q=';
+var COLORS = ['#6c7bff','#ff7a59','#38d39f','#e05bd0','#ffb547','#4cc3ff','#a07bff','#ff5f7e'];
+
+function load(k, d){ try{ var v = localStorage.getItem('nimbus.'+k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
+function save(k, v){ try{ localStorage.setItem('nimbus.'+k, JSON.stringify(v)); }catch(e){} }
+
+var servers = load('servers', null) || [{ id:'here', name:'This server', url:'' }];
+if (!servers.some(function(s){ return s.id === 'here'; })) servers.unshift({ id:'here', name:'This server', url:'' });
+var current = load('server', 'here');
+if (!servers.some(function(s){ return s.id === current; })) current = 'here';
+var opts = load('opts', { s:false, c:false });
+var bookmarks = load('bookmarks', [
+  { name:'Wikipedia', url:'https://en.wikipedia.org' },
+  { name:'DuckDuckGo', url:'https://html.duckduckgo.com/html/' },
+  { name:'Reddit', url:'https://old.reddit.com' },
+  { name:'GitHub', url:'https://github.com' },
+  { name:'BBC News', url:'https://www.bbc.com/news' },
+  { name:'Hacker News', url:'https://news.ycombinator.com' }
+]);
+var status = {}; // server id -> {ok, ms, name}
+var tabs = [], active = null, uid = 0;
+
+function toast(msg){ var t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function(){ t.classList.remove('on'); }, 2200); }
+function serverById(id){ for (var i=0;i<servers.length;i++) if (servers[i].id === id) return servers[i]; return servers[0]; }
+function flags(){ return (opts.s ? 's' : '') + (opts.c ? 'c' : '') || '_'; }
+function proxied(serverId, url){ return serverById(serverId).url.replace(/\/+$/,'') + '/p/' + flags() + '/' + url; }
+function hostOf(u){ try{ return new URL(u).hostname.replace(/^www\./,''); }catch(e){ return u; } }
+
+function toUrl(input){
+  var s = input.trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (!/\s/.test(s) && /^[^\s\/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(s)) return 'https://' + s;
+  if (/^localhost(:\d+)?(\/.*)?$/i.test(s)) return 'http://' + s;
+  return SEARCH + encodeURIComponent(s);
+}
+
+/* ---------- tabs ---------- */
+function newTab(url, background){
+  var tab = { id: ++uid, url:'', title:'New tab', server: current, frame:null, loading:false };
+  var ntp = buildNtp(tab);
+  tab.ntp = ntp;
+  $('views').appendChild(ntp);
+  tabs.push(tab);
+  if (!background || !active) select(tab);
+  if (url) navigate(tab, url);
+  renderTabs();
+  return tab;
+}
+
+function closeTab(tab){
+  var i = tabs.indexOf(tab);
+  if (i < 0) return;
+  if (tab.frame) tab.frame.remove();
+  tab.ntp.remove();
+  tabs.splice(i,1);
+  if (!tabs.length) { active = null; newTab(); return; }
+  if (active === tab) select(tabs[Math.min(i, tabs.length-1)]);
+  renderTabs();
+}
+
+function select(tab){
+  active = tab;
+  tabs.forEach(function(t){
+    var showFrame = t === tab && !!t.url;
+    if (t.frame) t.frame.classList.toggle('on', showFrame);
+    t.ntp.classList.toggle('on', t === tab && !t.url);
+  });
+  current = tab.server; save('server', current);
+  syncToolbar();
+  renderTabs();
+  if (!tab.url) setTimeout(function(){ var i = tab.ntp.querySelector('input'); if (i) i.focus(); }, 0);
+}
+
+function navigate(tab, input){
+  var url = toUrl(input);
+  if (!url) return;
+  tab.url = url;
+  tab.title = hostOf(url);
+  tab.loading = true;
+  if (!tab.frame) {
+    var f = document.createElement('iframe');
+    f.setAttribute('allow', 'fullscreen; clipboard-write; autoplay; encrypted-media; picture-in-picture');
+    f.setAttribute('referrerpolicy', 'same-origin');
+    f.addEventListener('load', function(){ tab.loading = false; renderTabs(); });
+    $('views').appendChild(f);
+    tab.frame = f;
+  }
+  tab.frame.src = proxied(tab.server, url);
+  if (tab === active) select(tab); else renderTabs();
+}
+
+function renderTabs(){
+  var box = $('tabs');
+  box.innerHTML = '';
+  tabs.forEach(function(t){
+    var el = document.createElement('div');
+    el.className = 'tab' + (t === active ? ' on' : '') + (t.loading ? ' loading' : '');
+    el.title = t.title + (t.url ? '\n' + t.url : '');
+    el.innerHTML = '<span class="dot"></span><span class="t"></span><button class="x" title="Close tab">✕</button>';
+    el.querySelector('.t').textContent = t.title || 'New tab';
+    el.addEventListener('mousedown', function(e){ if (e.button === 1) { e.preventDefault(); closeTab(t); } });
+    el.addEventListener('click', function(e){ if (e.target.classList.contains('x')) closeTab(t); else select(t); });
+    box.appendChild(el);
+  });
+  var plus = document.createElement('button');
+  plus.className = 'newtab'; plus.title = 'New tab'; plus.textContent = '+';
+  plus.onclick = function(){ newTab(); };
+  box.appendChild(plus);
+  document.title = active && active.url ? active.title + ' · Nimbus' : 'Nimbus';
+}
+
+function syncToolbar(){
+  if (!active) return;
+  if (document.activeElement !== $('addr')) $('addr').value = active.url || '';
+  var s = serverById(active.server);
+  $('serverLbl').textContent = (status[s.id] && status[s.id].name && s.id === 'here' ? status[s.id].name : s.name);
+  var st = status[s.id];
+  $('sdot').className = 'sdot ' + (!st ? 'wait' : st.ok ? 'ok' : 'down');
+  $('lock').style.display = active.url ? '' : 'none';
+  $('star').classList.toggle('on', !!active.url && bookmarks.some(function(b){ return b.url === active.url; }));
+}
+
+/* ---------- messages from pages ---------- */
+window.addEventListener('message', function(e){
+  var d = e.data;
+  if (!d || !d.__nimbus) return;
+  var tab = null;
+  for (var i=0;i<tabs.length;i++) if (tabs[i].frame && tabs[i].frame.contentWindow === e.source) tab = tabs[i];
+  if (!tab) return;
+  if (d.type === 'nav') {
+    tab.url = d.url || tab.url;
+    tab.title = (d.title || '').trim() || hostOf(tab.url);
+    if (tab === active) syncToolbar();
+    renderTabs();
+  } else if (d.type === 'newtab' && d.url) {
+    var nt = newTab(null, false);
+    nt.server = tab.server;
+    navigate(nt, d.url);
+  }
+});
+
+function cmd(c){
+  if (!active || !active.frame || !active.url) return;
+  try { active.frame.contentWindow.postMessage({ __nimbusCmd: c }, '*'); } catch(e){}
+  active.loading = true; renderTabs();
+  setTimeout(function(){ if (active) { active.loading = false; renderTabs(); } }, 4000);
+}
+
+/* ---------- new tab page ---------- */
+function buildNtp(tab){
+  var d = document.createElement('div');
+  d.className = 'ntp';
+  d.innerHTML =
+    '<div class="ntp-inner">' +
+      '<div class="logo"><span class="orb"><svg width="28" height="28" viewBox="0 0 32 32"><path d="M9 22a6 6 0 0 1 1-11.9A7 7 0 0 1 23 11a5.5 5.5 0 0 1 .5 11z" fill="#fff"/></svg></span>Nimbus</div>' +
+      '<div class="tag">Browse through your own server. Sites see the server, not you.</div>' +
+      '<form class="big"><input placeholder="Search DuckDuckGo or type a web address" spellcheck="false"><button class="go">Go</button></form>' +
+      '<div class="chips"></div>' +
+      '<div class="tiles"></div>' +
+      '<div class="note">Tip: Press Enter in the address bar to search. Logins on sites go through your server too, so only use servers you set up yourself.</div>' +
+    '</div>';
+  d.querySelector('form').addEventListener('submit', function(e){
+    e.preventDefault();
+    navigate(tab, d.querySelector('input').value);
+  });
+  fillNtp(d);
+  return d;
+}
+
+function fillNtp(d){
+  var chips = d.querySelector('.chips');
+  chips.innerHTML = '';
+  servers.forEach(function(s){
+    var c = document.createElement('div');
+    var st = status[s.id];
+    c.className = 'chip' + (s.id === current ? ' on' : '');
+    c.innerHTML = '<span class="sdot ' + (!st ? 'wait' : st.ok ? 'ok' : 'down') + '"></span><span></span>';
+    c.lastChild.textContent = (s.id === 'here' && st && st.name ? st.name : s.name) + (st && st.ok ? ' · ' + st.ms + 'ms' : '');
+    c.onclick = function(){ setServer(s.id); };
+    chips.appendChild(c);
+  });
+  var tiles = d.querySelector('.tiles');
+  tiles.innerHTML = '';
+  bookmarks.forEach(function(b, i){
+    var t = document.createElement('div');
+    t.className = 'tile';
+    var col = COLORS[(b.name.charCodeAt(0) || 0) % COLORS.length];
+    t.innerHTML = '<span class="fav" style="background:' + col + '"></span><span class="nm"></span><button class="del" title="Remove">✕</button>';
+    t.querySelector('.fav').textContent = (b.name[0] || '?').toUpperCase();
+    t.querySelector('.nm').textContent = b.name;
+    t.onclick = function(e){
+      if (e.target.classList.contains('del')) { bookmarks.splice(i,1); save('bookmarks', bookmarks); refreshNtps(); syncToolbar(); return; }
+      if (active) navigate(active, b.url);
+    };
+    tiles.appendChild(t);
+  });
+}
+function refreshNtps(){ tabs.forEach(function(t){ fillNtp(t.ntp); }); }
+
+/* ---------- servers ---------- */
+function setServer(id){
+  current = id; save('server', id);
+  if (active) {
+    active.server = id;
+    if (active.url) navigate(active, active.url);
+  }
+  syncToolbar(); refreshNtps(); renderServerList();
+  toast('Now using ' + ($('serverLbl').textContent || 'server'));
+}
+
+function ping(s){
+  var base = s.url.replace(/\/+$/,'');
+  var t0 = performance.now();
+  var ctrl = window.AbortController ? new AbortController() : null;
+  var timer = setTimeout(function(){ if (ctrl) ctrl.abort(); }, 70000); // free servers can take ~50s to wake up
+  return fetch(base + '/__nimbus/info', { cache:'no-store', signal: ctrl && ctrl.signal })
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if (j.app !== 'nimbus') throw new Error('not nimbus');
+      status[s.id] = { ok:true, ms: Math.round(performance.now() - t0), name: j.name, locked: j.locked };
+    })
+    .catch(function(){ status[s.id] = { ok:false }; })
+    .then(function(){ clearTimeout(timer); syncToolbar(); refreshNtps(); renderServerList(); });
+}
+function pingAll(){ servers.forEach(ping); }
+
+function renderServerList(){
+  var box = $('serverList');
+  box.innerHTML = '';
+  servers.forEach(function(s){
+    var st = status[s.id];
+    var r = document.createElement('div');
+    r.className = 'srow' + (s.id === current ? ' on' : '');
+    r.innerHTML = '<span class="sdot ' + (!st ? 'wait' : st.ok ? 'ok' : 'down') + '"></span><span class="nm"></span><span class="ms"></span>';
+    r.querySelector('.nm').textContent = (s.id === 'here' && st && st.name ? st.name : s.name) + (st && st.locked ? ' 🔒' : '');
+    r.querySelector('.ms').textContent = !st ? 'checking…' : st.ok ? st.ms + ' ms' : 'offline';
+    r.onclick = function(){ setServer(s.id); closePops(); };
+    box.appendChild(r);
+  });
+}
+
+function renderManage(){
+  var box = $('mList');
+  box.innerHTML = '';
+  servers.forEach(function(s, i){
+    var r = document.createElement('div');
+    r.className = 'mrow';
+    r.innerHTML = '<div class="nm"><b></b><small></small></div>';
+    r.querySelector('b').textContent = s.name;
+    r.querySelector('small').textContent = s.url || '(the server this page is on)';
+    if (s.id !== 'here') {
+      var del = document.createElement('button');
+      del.className = 'btn danger'; del.textContent = 'Remove';
+      del.onclick = function(){
+        servers.splice(i,1); save('servers', servers);
+        if (current === s.id) setServer('here');
+        tabs.forEach(function(t){ if (t.server === s.id) t.server = 'here'; });
+        renderManage(); renderServerList(); refreshNtps();
+      };
+      r.appendChild(del);
+    }
+    box.appendChild(r);
+  });
+}
+
+$('mAdd').onclick = function(){
+  var name = $('mName').value.trim();
+  var url = $('mUrl').value.trim().replace(/\/+$/,'');
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  try { new URL(url); } catch(e){ toast('That address looks wrong'); return; }
+  if (!name) name = hostOf(url);
+  var s = { id: 's' + Date.now(), name: name, url: url };
+  servers.push(s); save('servers', servers);
+  $('mName').value = ''; $('mUrl').value = '';
+  renderManage(); renderServerList(); refreshNtps();
+  ping(s);
+};
+$('mClose').onclick = function(){ $('modalBg').classList.remove('on'); };
+$('modalBg').onclick = function(e){ if (e.target === $('modalBg')) $('modalBg').classList.remove('on'); };
+
+/* ---------- popovers ---------- */
+function openPop(pop, btn){
+  var open = pop.classList.contains('on');
+  closePops();
+  if (open) return;
+  var r = btn.getBoundingClientRect();
+  pop.classList.add('on');
+  var w = pop.offsetWidth;
+  pop.style.top = (r.bottom + 6) + 'px';
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + 'px';
+}
+function closePops(){ $('serverPop').classList.remove('on'); $('shieldPop').classList.remove('on'); }
+document.addEventListener('click', function(e){
+  if (!e.target.closest('.pop') && !e.target.closest('#serverBtn') && !e.target.closest('#shield')) closePops();
+});
+
+$('serverBtn').onclick = function(){ renderServerList(); openPop($('serverPop'), $('serverBtn')); pingAll(); };
+$('shield').onclick = function(){ openPop($('shieldPop'), $('shield')); };
+$('manage').onclick = function(){ closePops(); renderManage(); $('modalBg').classList.add('on'); $('mName').focus(); };
+$('checkIp').onclick = function(){ closePops(); var t = newTab(); navigate(t, 'https://ipinfo.io/json'); };
+
+$('optS').checked = !!opts.s; $('optC').checked = !!opts.c;
+function optChanged(){
+  opts = { s: $('optS').checked, c: $('optC').checked }; save('opts', opts);
+  $('shield').classList.toggle('on', opts.s || opts.c);
+  if (active && active.url) navigate(active, active.url);
+}
+$('optS').onchange = optChanged; $('optC').onchange = optChanged;
+$('shield').classList.toggle('on', opts.s || opts.c);
+$('clearData').onclick = function(){
+  closePops();
+  tabs.slice().forEach(function(t){ if (t.frame) t.frame.remove(); t.ntp.remove(); });
+  tabs = []; active = null; newTab(); toast('Started fresh');
+};
+
+/* ---------- toolbar ---------- */
+$('addrForm').addEventListener('submit', function(e){
+  e.preventDefault();
+  if (!active) return;
+  navigate(active, $('addr').value);
+  $('addr').blur();
+});
+$('addr').addEventListener('focus', function(){ this.select(); });
+$('back').onclick = function(){ cmd('back'); };
+$('fwd').onclick = function(){ cmd('forward'); };
+$('reload').onclick = function(){
+  if (!active || !active.url) return;
+  // reload through the proxy directly so it also works for images and files
+  active.frame.src = proxied(active.server, active.url);
+  active.loading = true; renderTabs();
+};
+$('home').onclick = function(){ if (!active) return; active.url = ''; active.title = 'New tab'; if (active.frame) { active.frame.remove(); active.frame = null; } select(active); };
+$('star').onclick = function(){
+  if (!active || !active.url) return;
+  var i = bookmarks.findIndex(function(b){ return b.url === active.url; });
+  if (i >= 0) { bookmarks.splice(i,1); toast('Bookmark removed'); }
+  else { bookmarks.push({ name: (active.title || hostOf(active.url)).slice(0, 30), url: active.url }); toast('Bookmarked'); }
+  save('bookmarks', bookmarks); syncToolbar(); refreshNtps();
+};
+$('full').onclick = function(){
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+};
+
+document.addEventListener('keydown', function(e){
+  var mod = e.altKey;
+  if (mod && e.key.toLowerCase() === 't') { e.preventDefault(); newTab(); }
+  else if (mod && e.key.toLowerCase() === 'w') { e.preventDefault(); if (active) closeTab(active); }
+  else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l') { e.preventDefault(); $('addr').focus(); }
+  else if (e.key === 'Escape') closePops();
+});
+
+/* ---------- start ---------- */
+var q = new URLSearchParams(location.search).get('url');
+newTab(q || null);
+pingAll();
+setInterval(pingAll, 60000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+# One-click setup for Render: creates 4 servers in 4 different places.
+# Delete any you don't want. Each one asks you for a password when you create it.
+services:
+  - type: web
+    name: nimbus-us-west
+    runtime: node
+    rootDir: nimbus
+    plan: free
+    region: oregon
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: SERVER_NAME
+        value: USA West (Oregon)
+      - key: ACCESS_PASSWORD
+        sync: false
+  - type: web
+    name: nimbus-us-east
+    runtime: node
+    rootDir: nimbus
+    plan: free
+    region: virginia
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: SERVER_NAME
+        value: USA East (Virginia)
+      - key: ACCESS_PASSWORD
+        sync: false
+  - type: web
+    name: nimbus-germany
+    runtime: node
+    rootDir: nimbus
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: SERVER_NAME
+        value: Germany (Frankfurt)
+      - key: ACCESS_PASSWORD
+        sync: false
+  - type: web
+    name: nimbus-singapore
+    runtime: node
+    rootDir: nimbus
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: SERVER_NAME
+        value: Singapore
+      - key: ACCESS_PASSWORD
+        sync: false
