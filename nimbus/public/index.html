@@ -173,6 +173,17 @@ function save(k, v){ try{ localStorage.setItem('nimbus.'+k, JSON.stringify(v)); 
 
 var servers = load('servers', null) || [{ id:'here', name:'This server', url:'' }];
 if (!servers.some(function(s){ return s.id === 'here'; })) servers.unshift({ id:'here', name:'This server', url:'' });
+// Built-in servers (Eli's 4 Render locations). Added automatically; the one you're on is "This server".
+[
+  { id:'b-uswest',  name:'USA West (Oregon)',  url:'https://nimbus-us-west.onrender.com' },
+  { id:'b-uscent',  name:'USA Central (Ohio)', url:'https://nimbus-us-central.onrender.com' },
+  { id:'b-germany', name:'Germany (Frankfurt)', url:'https://nimbus-germany.onrender.com' },
+  { id:'b-sing',    name:'Singapore',          url:'https://nimbus-singapore.onrender.com' }
+].forEach(function(b){
+  if (b.url === location.origin) return;
+  if (servers.some(function(s){ return s.url.replace(/\/+$/,'') === b.url; })) return;
+  servers.push(b);
+});
 var current = load('server', 'here');
 if (!servers.some(function(s){ return s.id === current; })) current = 'here';
 var opts = load('opts', { s:false, c:false });
