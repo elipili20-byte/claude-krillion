@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Behind The Line · Wi-Fi check (everything)</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;background:#1a1c2c;color:#f4f4f4;margin:0;padding:24px;max-width:960px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;color:#ffd23f;margin:24px 0 4px}p{margin:6px 0}.sub{color:#a0a8c0}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{padding:7px 10px;border-bottom:1px solid #333a55;text-align:left;vertical-align:top}th{color:#a0a8c0;font-weight:600}
+.ok{color:#5ee37c;font-weight:700}.bad{color:#ff6b6b;font-weight:700}.wait{color:#ffd23f}.warn{color:#ffb347;font-weight:700}.ms{font-variant-numeric:tabular-nums}
+button{font:inherit;padding:10px 16px;background:#ffd23f;color:#1a1c2c;border:0;border-radius:6px;font-weight:700;cursor:pointer;margin-right:8px}button.g{background:#444c6e;color:#fff}button:disabled{opacity:.5;cursor:default}
+input{font:inherit;padding:9px 12px;border-radius:6px;border:1px solid #333a55;background:#0f1120;color:#fff;width:120px;text-transform:uppercase;letter-spacing:2px}
+#verdict,#pairv{background:#262a44;padding:14px 16px;border-radius:8px;margin:12px 0;font-size:15px}
+textarea{width:100%;height:170px;background:#0f1120;color:#cfd3e6;border:1px solid #333a55;font:12px/1.4 monospace;padding:8px;box-sizing:border-box}
+pre{background:#0f1120;border:1px solid #333a55;padding:8px;font:12px/1.4 monospace;white-space:pre-wrap;max-height:260px;overflow:auto}
+.box{background:#20233a;border:1px solid #333a55;border-radius:8px;padding:12px 14px;margin:8px 0}
+small{color:#a0a8c0}.big{font-size:28px;letter-spacing:6px;color:#ffd23f;font-weight:800}
+</style></head><body>
+<h1>Behind The Line · Wi-Fi check (everything)</h1>
+<p class="sub">Part 1 checks this laptop's network: every route, the kind of router you're behind, and whether this browser can make direct links at all. Part 2 needs <b>both laptops</b>: it tries a real direct link between them, exactly like the game does, and reports every step. Press <b>Copy report</b> at the end and paste it to Claude.</p>
+
+<h2>Part 1 · this laptop</h2>
+<p><button id="run">Run part 1</button> <small>about 40 seconds</small></p>
+<div id="verdict">Press <b>Run part 1</b>.</div>
+<div class="box"><b>Browser &amp; WebRTC</b><table><tbody id="brow"></tbody></table></div>
+<div class="box"><b>Router / NAT type</b> <small>(decides whether two laptops can link across the school's router)</small><table><tbody id="nat"></tbody></table></div>
+<div class="box"><b>Direct link on this laptop alone</b> <small>(two halves of the game inside this one browser - if this fails, no direct link can ever work here)</small><table><tbody id="loop"></tbody></table></div>
+<h2>Routes the game uses today</h2><table><thead><tr><th style="width:38%">Route</th><th style="width:12%">Result</th><th style="width:14%">Round trip</th><th>Details</th></tr></thead><tbody id="now"></tbody></table>
+<h2>Other public routes</h2><table><thead><tr><th style="width:38%">Route</th><th style="width:12%">Result</th><th style="width:14%">Round trip</th><th>Details</th></tr></thead><tbody id="alt"></tbody></table>
+<h2>Hosting companies reachable</h2><table><thead><tr><th style="width:38%">Host</th><th style="width:12%">Result</th><th style="width:14%"></th><th>Details</th></tr></thead><tbody id="host"></tbody></table>
+
+<h2>Part 2 · the two laptops together</h2>
+<p class="sub">Open this page on both laptops (on the school Wi-Fi). On one press <b>Create</b> and read out the code; on the other type it and press <b>Join</b>. The two pages find each other through the public brokers (the ones the school allows) and then try to link directly, logging every step. Takes up to 40 s.</p>
+<p><button id="pcreate">Create</button> <input id="pcode" maxlength="4" placeholder="CODE"> <button id="pjoin">Join</button> <span id="pbig" class="big"></span></p>
+<div id="pairv">Not started.</div>
+<pre id="plog"></pre>
+
+<h2>Report</h2>
+<p><button class="g" id="copy">Copy report</button></p>
+<textarea id="rep" readonly placeholder="Run part 1 (and part 2 if you can) - the report builds here."></textarea>
+<p><small>Nothing is sent anywhere except tiny test messages to the servers listed; the report only goes where you paste it.</small></p>
+<script>
+
+const RELAY = 'btl-relay.onrender.com', SB = 'qhmxbjpmjjwrqfjiofmt.supabase.co', SBK = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFobXhianBtamp3cnFmamlvZm10Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE5NTcsImV4cCI6MjEwNzYzNzk1N30.odf8-5pg8gots99pcznaawwLyma1wmmjel3hkMUm-Jw';
+const TURN = { urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'], username: 'd2e1eb1e6b3c2a21b700e682', credential: 'bPTT+qw2AgHpCl6E' };
+const rid = () => Math.random().toString(36).slice(2, 10);
+const median = a => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+// ---- generic timed websocket with a ping function: open, then send N pings and time each answer
+function wsPing(url, proto, opts) {   // opts: { hello(s), ping(s, n) -> sends; isPong(data, n) -> true when the answer to ping n arrived; isReady(data) }
+  return new Promise(res => { const t0 = Date.now(); let s; try { s = proto ? new WebSocket(url, proto) : new WebSocket(url); } catch (e) { return res({ ok: false, det: 'cannot open: ' + e.message }); }
+    if (opts.binary) s.binaryType = 'arraybuffer';
+    let done = false, ready = !opts.isReady, n = 0, sentAt = 0; const rtts = [];
+    const fin = (ok, det) => { if (done) return; done = true; try { s.close(); } catch (e) { } res({ ok, rtt: rtts.length ? median(rtts) : null, det: det + (opened ? ' · connect ' + (opened - t0) + ' ms' : '') + (rtts.length ? ' · ' + rtts.length + ' pings, best ' + Math.min(...rtts) + ' ms, worst ' + Math.max(...rtts) + ' ms' : '') }); };
+    let opened = 0; const pingNext = () => { if (n >= 5) return fin(true, 'answers'); sentAt = Date.now(); n++; try { opts.ping(s, n); } catch (e) { fin(false, 'send failed: ' + e.message); } };
+    s.onopen = () => { opened = Date.now(); try { if (opts.hello) opts.hello(s); } catch (e) { } if (ready) setTimeout(pingNext, 50); };
+    s.onmessage = e => { const d = e.data; if (!ready) { if (opts.isReady(d)) { ready = true; setTimeout(pingNext, 50); } return; } if (sentAt && opts.isPong(d, n)) { rtts.push(Date.now() - sentAt); sentAt = 0; setTimeout(pingNext, 60); } };
+    s.onerror = () => setTimeout(() => fin(false, rtts.length ? 'dropped' : 'connection refused (blocked by this network, or the site is down)'), 50);
+    s.onclose = e => fin(rtts.length > 0, rtts.length ? 'closed early' : 'closed before answering (code ' + e.code + ')');
+    setTimeout(() => fin(rtts.length > 0, rtts.length ? 'slow' : (opened ? 'connected but never answered' : 'no answer after 12 s')), 12000); });
+}
+// ---- a tiny MQTT 3.1.1 client (just enough to time a publish → receive loop through the broker)
+const enc = new TextEncoder(), dec = new TextDecoder();
+function mqStr(s) { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; }
+// bytes may arrive split or glued across WebSocket frames: buffer them and hand over whole MQTT packets
+function mqFeed(st, data, onPkt) { const nb = new Uint8Array(data); const buf = new Uint8Array((st.buf ? st.buf.length : 0) + nb.length); if (st.buf) buf.set(st.buf); buf.set(nb, st.buf ? st.buf.length : 0); let off = 0;
+  while (off < buf.length) { let i = off + 1, len = 0, mul = 1, ok = false; while (i < buf.length) { const d = buf[i++]; len += (d & 127) * mul; mul *= 128; if (!(d & 128)) { ok = true; break; } } if (!ok || i + len > buf.length) break; onPkt(buf.slice(off, i + len), i - off); off = i + len; }
+  st.buf = buf.slice(off); }
+function mqPub(b, hdr) { let i = hdr; const tl = (b[i] << 8) | b[i + 1]; return dec.decode(b.slice(i + 2 + tl)); }
+function mqPkt(type, body) { const len = []; let x = body.length; do { let d = x % 128; x = Math.floor(x / 128); if (x > 0) d |= 128; len.push(d); } while (x > 0); return new Uint8Array([type, ...len, ...body]); }
+function mqttPing(url) {
+  const cid = 'btlscan' + rid(), topic = 'btl-scan/' + rid(); let gotAck = false;
+  return wsPing(url, 'mqtt', { binary: true,
+    hello: s => { s.send(mqPkt(0x10, [...mqStr('MQTT'), 4, 2, 0, 60, ...mqStr(cid)])); },
+    isReady: d => { const b = new Uint8Array(d); if (!gotAck && b[0] === 0x20) { gotAck = true; return false; } if (b[0] === 0x90) return true; if (gotAck && b[0] !== 0x90) return false; return false; },
+    ping: (s, n) => { if (n === 1 && !mqttPing._sub) { } s.send(mqPkt(0x30, [...mqStr(topic), ...enc.encode('p' + n)])); },
+    isPong: (d, n) => { const b = new Uint8Array(d); if ((b[0] & 0xf0) !== 0x30) return false; let i = 1; while (b[i] & 128) i++; i++; const tl = (b[i] << 8) | b[i + 1]; const pay = dec.decode(b.slice(i + 2 + tl)); return pay === 'p' + n; } });
+}
+// subscribe has to happen after CONNACK: wrap hello/isReady so SUBSCRIBE is sent on CONNACK
+function mqttRoute(url) { return new Promise(res => { const t0 = Date.now(); let s; try { s = new WebSocket(url, 'mqtt'); } catch (e) { return res({ ok: false, det: 'cannot open' }); } s.binaryType = 'arraybuffer';
+  const cid = 'btlscan' + rid(), topic = 'btl-scan/' + rid(); let done = false, opened = 0, n = 0, sentAt = 0; const rtts = [];
+  const fin = (ok, det) => { if (done) return; done = true; try { s.close(); } catch (e) { } res({ ok, rtt: rtts.length ? median(rtts) : null, det: det + (opened ? ' · connect ' + (opened - t0) + ' ms' : '') + (rtts.length ? ' · ' + rtts.length + ' pings, best ' + Math.min(...rtts) + ' ms, worst ' + Math.max(...rtts) + ' ms' : '') }); };
+  const ping = () => { if (n >= 5) return fin(true, 'broker relays messages'); n++; sentAt = Date.now(); s.send(mqPkt(0x30, [...mqStr(topic), ...enc.encode('p' + n)])); };
+  s.onopen = () => { opened = Date.now(); s.send(mqPkt(0x10, [...mqStr('MQTT'), 4, 2, 0, 60, ...mqStr(cid)])); };
+  const st = {}; s.onmessage = e => mqFeed(st, e.data, (b, hdr) => { const t = b[0] & 0xf0;
+    if (t === 0x20) { s.send(mqPkt(0x82, [0, 1, ...mqStr(topic), 0])); return; }
+    if (t === 0x90) { setTimeout(ping, 50); return; }
+    if (t === 0x30) { const pay = mqPub(b, hdr); if (sentAt && pay === 'p' + n) { rtts.push(Date.now() - sentAt); sentAt = 0; setTimeout(ping, 60); } } });
+  s.onerror = () => setTimeout(() => fin(rtts.length > 0, rtts.length ? 'dropped' : 'connection refused (blocked by this network, or the broker is down)'), 50);
+  s.onclose = e => fin(rtts.length > 0, rtts.length ? 'closed early' : 'closed before answering (code ' + e.code + ')');
+  setTimeout(() => fin(rtts.length > 0, rtts.length ? 'slow' : (opened ? 'connected but the broker never relayed the message' : 'no answer after 12 s')), 12000); }); }
+// ---- route list
+const game = [
+  { id: 'https', name: 'Game server · web (HTTPS)', run: () => httpOk('https://' + RELAY + '/ping?t=' + Date.now(), 'pong') },
+  { id: 'room', name: 'Game server · match link (WSS)', run: () => wsPing('wss://' + RELAY + '/?room=SCAN' + rid().slice(0, 4).toUpperCase(), null, { ping: s => s.send('?'), isPong: d => d === '!' }) },
+  { id: 'hub', name: 'Game server · friends (WSS)', run: () => wsPing('wss://' + RELAY + '/hub', null, { hello: s => s.send(JSON.stringify({ t: 'hi', pid: 'scan' + rid(), name: 'Scan' })), isReady: d => /"ok":true/.test(d), ping: s => s.send(JSON.stringify({ t: 'who', ids: ['x'] })), isPong: d => /"t":"who"/.test(d) }) },
+  { id: 'mq0', name: 'Backup broker · broker.emqx.io (wss)', run: () => mqttRoute('wss://broker.emqx.io:8084/mqtt') },
+  { id: 'mq1', name: 'Backup broker · broker.hivemq.com (wss)', run: () => mqttRoute('wss://broker.hivemq.com:8884/mqtt') },
+  { id: 'mq2', name: 'Backup broker · test.mosquitto.org (wss)', run: () => mqttRoute('wss://test.mosquitto.org:8081/mqtt') },
+  { id: 'mq3', name: 'Backup broker · mqtt.eclipseprojects.io (wss)', run: () => mqttRoute('wss://mqtt.eclipseprojects.io:443/mqtt') },
+  { id: 'sbws', name: 'Supabase · live socket (how Play a friend meets up)', run: () => wsPing('wss://' + SB + '/realtime/v1/websocket?apikey=' + SBK + '&vsn=1.0.0', null, { ping: (s, n) => s.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(n) })), isPong: (d, n) => { try { const m = JSON.parse(d); return m.ref === String(n); } catch (e) { return false; } } }) },
+  { id: 'peer', name: 'PeerJS signalling (direct-link helper)', run: () => wsPing('wss://0.peerjs.com/peerjs?key=peerjs&id=btlscan' + rid() + '&token=t&version=1', null, { isReady: d => /OPEN/.test(d), ping: s => s.send(JSON.stringify({ type: 'HEARTBEAT' })), isPong: () => false }).then(r => ({ ok: r.ok || /connected|answers|slow/.test(r.det), rtt: null, det: r.ok ? 'reachable' : r.det.replace('connected but never answered', 'reachable (no echo to time)') })) },
+  { id: 'gh', name: 'GitHub files (updates, real teams)', run: () => httpOk('https://raw.githubusercontent.com/elipili20-byte/claude-krillion/main/versions.json?t=' + Date.now(), '"') },
+  { id: 'ice', name: 'Direct link helpers (STUN) and TURN relay', run: ice },
+];
+const alt = [
+  { id: 'mq4', name: 'Broker · broker.emqx.io (ws, no TLS)', run: () => mqttRoute('ws://broker.emqx.io:8083/mqtt') },
+  { id: 'mq5', name: 'Broker · broker.hivemq.com (ws, no TLS)', run: () => mqttRoute('ws://broker.hivemq.com:8000/mqtt') },
+  { id: 'mq6', name: 'Broker · test.mosquitto.org (ws, no TLS)', run: () => mqttRoute('ws://test.mosquitto.org:8080/mqtt') },
+  { id: 'mq7', name: 'Broker · public.mqtthq.com (wss)', run: () => mqttRoute('wss://public.mqtthq.com:8084/mqtt') },
+  { id: 'mq8', name: 'Broker · broker-cn.emqx.io (wss)', run: () => mqttRoute('wss://broker-cn.emqx.io:8084/mqtt') },
+  { id: 'nos0', name: 'Nostr relay · relay.damus.io', run: () => nostr('wss://relay.damus.io') },
+  { id: 'nos1', name: 'Nostr relay · nos.lol', run: () => nostr('wss://nos.lol') },
+  { id: 'nos2', name: 'Nostr relay · relay.nostr.band', run: () => nostr('wss://relay.nostr.band') },
+  { id: 'nos3', name: 'Nostr relay · relay.snort.social', run: () => nostr('wss://relay.snort.social') },
+  { id: 'nos4', name: 'Nostr relay · relay.primal.net', run: () => nostr('wss://relay.primal.net') },
+  { id: 'echo0', name: 'Echo server · echo.websocket.org', run: () => wsPing('wss://echo.websocket.org', null, { ping: (s, n) => s.send('e' + n), isPong: (d, n) => d === 'e' + n }) },
+  { id: 'echo1', name: 'Echo server · ws.postman-echo.com', run: () => wsPing('wss://ws.postman-echo.com/raw', null, { ping: (s, n) => s.send('e' + n), isPong: (d, n) => d === 'e' + n }) },
+  { id: 'echo2', name: 'Echo server · socketsbay.com', run: () => wsPing('wss://socketsbay.com/wss/v2/1/demo/', null, { ping: (s, n) => s.send('e' + n), isPong: (d, n) => d === 'e' + n }) },
+  { id: 'pie', name: 'PieSocket demo channel', run: () => wsPing('wss://demo.piesocket.com/v3/channel_1?api_key=VCXCEuvhGcBDP7XhiJJUDvR1e1D3eiVjgZ9VRiaV&notify_self=1', null, { ping: (s, n) => s.send('e' + n), isPong: (d, n) => d === 'e' + n }) },
+  { id: 'fb', name: 'Firebase realtime (firebaseio.com)', run: () => wsPing('wss://s-usc1c-nss-2127.firebaseio.com/.ws?v=5&ns=btl-scan', null, { ping: (s, n) => s.send('0'), isPong: () => true }).then(r => ({ ok: r.ok, rtt: null, det: r.ok ? 'reachable' : r.det })) },
+];
+const hosts = [
+  ['Cloudflare Workers (workers.dev)', 'https://workers.cloudflare.com/', 'https://hello.workers.dev/'], ['Cloudflare Pages (pages.dev)', 'https://pages.dev/', 'https://developers.cloudflare.com/'], ['Deno Deploy (deno.dev)', 'https://deno.dev/', 'https://dash.deno.com/'], ['Fly.io (fly.dev)', 'https://fly.io/', 'https://fly.dev/'], ['Railway (railway.app)', 'https://railway.app/', 'https://railway.com/'], ['Glitch (glitch.me)', 'https://hello-express.glitch.me/', 'https://glitch.com/'], ['Koyeb (koyeb.app)', 'https://www.koyeb.com/', 'https://koyeb.app/'], ['Vercel (vercel.app)', 'https://vercel.com/', 'https://next-learn-starter.vercel.app/'], ['Netlify (netlify.app)', 'https://www.netlify.com/', 'https://app.netlify.com/'], ['Google Cloud Run (run.app)', 'https://cloud.google.com/run', 'https://run.app/'], ['AWS (amazonaws.com)', 'https://aws.amazon.com/', 'https://s3.amazonaws.com/'], ['Azure (azurewebsites.net)', 'https://azure.microsoft.com/', 'https://portal.azure.com/'], ['Heroku (herokuapp.com)', 'https://www.heroku.com/', 'https://herokuapp.com/'], ['GitHub Pages (github.io)', 'https://pages.github.com/', 'https://github.github.io/'], ['Oracle Cloud', 'https://www.oracle.com/cloud/', 'https://cloud.oracle.com/'], ['DigitalOcean', 'https://www.digitalocean.com/', 'https://cloud.digitalocean.com/'], ['Render (what we use now)', 'https://render.com/', 'https://onrender.com/'], ['Ngrok tunnels (ngrok.io / ngrok-free.app)', 'https://ngrok.com/', 'https://ngrok.io/'], ['Cloudflare Tunnel (trycloudflare.com)', 'https://trycloudflare.com/', 'https://one.one.one.one/'],
+];
+function httpOk(url, must) { const t0 = Date.now(); return Promise.race([fetch(url, { cache: 'no-store' }).then(r => r.text()).then(t => ({ ok: t.includes(must), rtt: Date.now() - t0, det: t.includes(must) ? 'answered' : 'odd answer' })), new Promise(r => setTimeout(() => r({ ok: false, det: 'no answer after 10 s' }), 10000))]).catch(e => ({ ok: false, det: 'failed: ' + (e && e.message || e) })); }
+function reach(url) { const t0 = Date.now(); return Promise.race([fetch(url, { mode: 'no-cors', cache: 'no-store' }).then(() => ({ ok: true, rtt: Date.now() - t0, det: 'reachable' })), new Promise(r => setTimeout(() => r({ ok: false, det: 'no answer after 8 s' }), 8000))]).catch(e => ({ ok: false, det: 'blocked / unreachable' })); }
+function nostr(url) { let sub = 0; return wsPing(url, null, { ping: (s, n) => { s.send(JSON.stringify(['REQ', 'scan' + n, { kinds: [1], limit: 1 }])); }, isPong: (d, n) => { try { const m = JSON.parse(d); return (m[0] === 'EOSE' || m[0] === 'EVENT') && m[1] === 'scan' + n; } catch (e) { return false; } } }); }
+function ice() { return new Promise(res => { const t0 = Date.now(); let pc; try { pc = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }, TURN] }); } catch (e) { return res({ ok: false, det: 'WebRTC unavailable' }); }
+  const kinds = new Set(); pc.createDataChannel('t'); pc.onicecandidate = e => { if (e.candidate) { const m = / typ (\w+)/.exec(e.candidate.candidate); if (m) kinds.add(m[1]); } };
+  const fin = () => { try { pc.close(); } catch (e) { } const k = [...kinds], srflx = k.includes('srflx'), relay = k.includes('relay'); res({ ok: srflx || relay, warn: !relay, rtt: null, det: (relay ? 'TURN relay OK' : 'TURN relay blocked') + ', ' + (srflx ? 'STUN OK (direct links possible if the Wi-Fi allows laptop-to-laptop)' : 'STUN blocked') + ' · ' + (Date.now() - t0) + ' ms' }); };
+  pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') fin(); }; pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => res({ ok: false, det: 'offer failed' })); setTimeout(fin, 12000); }); }
+// ---- run
+const results = {};
+function row(tb, id, name) { const tr = document.createElement('tr'); tr.id = 'r-' + id; tr.innerHTML = `<td>${name}</td><td class="wait">…</td><td class="ms"></td><td class="d"></td>`; document.getElementById(tb).appendChild(tr); }
+function set(id, r) { const tr = document.getElementById('r-' + id); tr.children[1].className = r.ok ? (r.warn ? 'warn' : 'ok') : 'bad'; tr.children[1].textContent = r.ok ? (r.warn ? 'PARTLY' : 'OK') : 'BLOCKED'; tr.children[2].textContent = r.rtt != null ? r.rtt + ' ms' : ''; tr.children[3].textContent = r.det || ''; }
+async function runAll() {
+  document.getElementById('run').disabled = true; document.getElementById('copy').disabled = true; for (const t of ['now', 'alt', 'host']) document.getElementById(t).innerHTML = ''; document.getElementById('rep').value = ''; document.getElementById('verdict').textContent = 'Scanning… (about 30 s)';
+  game.forEach(t => row('now', t.id, t.name)); alt.forEach(t => row('alt', t.id, t.name)); hosts.forEach((h, i) => row('host', 'h' + i, h[0]));
+  const run = async (list) => Promise.all(list.map(async t => { const r = await t.run(); results[t.id] = Object.assign({ name: t.name }, r); set(t.id, r); }));
+  await run(game); await run(alt);
+  await Promise.all(hosts.map(async (h, i) => { const a = await reach(h[1]), b = await reach(h[2]); const r = { ok: a.ok || b.ok, rtt: null, det: (a.ok ? '✓ ' : '✗ ') + h[1].replace(/^https:\/\//, '') + '  ' + (b.ok ? '✓ ' : '✗ ') + h[2].replace(/^https:\/\//, '') }; results['h' + i] = Object.assign({ name: h[0] }, r); set('h' + i, r); }));
+  // verdict
+  const R = results, v = [];
+  const cur = ['room', 'mq0', 'mq1', 'mq2', 'mq3', 'sbws'].map(k => R[k]).filter(r => r.ok && r.rtt != null).sort((a, b) => a.rtt - b.rtt);
+  const best = cur[0];
+  if (R.room.ok) v.push(`✅ The game server works here (${R.room.rtt} ms round trip) - the game will use it.`);
+  else if (best) v.push(`⛔ Game server blocked. Best route the game already has: ${best.name} at ${best.rtt} ms round trip.`);
+  else v.push('⛔ Game server blocked and none of the game\'s backup routes answered - multiplayer has no route on this network.');
+  const alts = alt.map(t => R[t.id]).filter(r => r.ok && r.rtt != null).sort((a, b) => a.rtt - b.rtt);
+  if (alts.length) { const a = alts[0]; if (!R.room.ok && (!best || a.rtt < best.rtt * 0.7)) v.push(`💡 A faster public route exists: ${a.name} at ${a.rtt} ms (vs ${best ? best.rtt + ' ms' : 'nothing'} today) - worth switching the backup to.`); else v.push(`Other open routes exist (fastest: ${a.name}, ${a.rtt} ms) but none beats what the game has.`); } else if (!R.room.ok) v.push('No other public route answered either.');
+  const openHosts = hosts.map((h, i) => R['h' + i]).filter(r => r.ok).map(r => r.name); if (openHosts.length) v.push('Hosting companies this network can reach (a new game server could live there): ' + openHosts.join(', ') + '.'); else v.push('No hosting company reachable - a new server would be blocked too.');
+  if (R.ice.ok && R.ice.warn) v.push('STUN works, TURN blocked: a direct laptop-to-laptop link is possible only if the school Wi-Fi allows it.');
+  document.getElementById('verdict').innerHTML = v.map(x => '<p>' + x + '</p>').join('');
+  const lines = ['BTL full route scan · ' + new Date().toString(), 'Browser: ' + navigator.userAgent, 'Page: ' + location.href.slice(0, 60), ''];
+  for (const t of game.concat(alt)) { const r = R[t.id]; lines.push((r.ok ? (r.warn ? 'PARTLY ' : 'OK      ') : 'BLOCKED ') + (r.rtt != null ? String(r.rtt).padStart(5) + ' ms  ' : '         ') + t.name + ' — ' + r.det); }
+  lines.push(''); hosts.forEach((h, i) => lines.push((R['h' + i].ok ? 'OK      ' : 'BLOCKED ') + h[0] + ' — ' + R['h' + i].det));
+  lines.push('', 'Verdict: ' + v.join(' '));
+  document.getElementById('rep').value = lines.join('\n'); document.getElementById('copy').disabled = false; document.getElementById('run').disabled = false;
+}
+
+
+
+// ================= part 1 extras: browser, NAT type, loopback link
+const P1 = {};
+function trow(tb, name, cls, txt, det) { const tr = document.createElement('tr'); tr.innerHTML = `<td style="width:38%">${name}</td><td class="${cls}" style="width:14%">${txt}</td><td>${det || ''}</td>`; document.getElementById(tb).appendChild(tr); return tr; }
+async function browserInfo() {
+  const rows = []; const ua = navigator.userAgent; const chrome = /Chrome\/(\d+)/.exec(ua), safari = /Version\/(\d+).*Safari/.exec(ua), ff = /Firefox\/(\d+)/.exec(ua);
+  rows.push(['Browser', 'ok', chrome ? 'Chrome ' + chrome[1] : ff ? 'Firefox ' + ff[1] : safari ? 'Safari ' + safari[1] : 'other', ua.slice(0, 90)]);
+  rows.push(['Page opened from', location.protocol === 'file:' ? 'ok' : 'warn', location.protocol.replace(':', ''), location.href.slice(0, 70)]);
+  rows.push(['WebRTC available', typeof RTCPeerConnection !== 'undefined' ? 'ok' : 'bad', typeof RTCPeerConnection !== 'undefined' ? 'yes' : 'NO', '']);
+  rows.push(['Online (browser says)', navigator.onLine ? 'ok' : 'bad', navigator.onLine ? 'yes' : 'no', '']);
+  const c = navigator.connection; if (c) rows.push(['Connection (browser estimate)', 'ok', (c.effectiveType || '?') + (c.rtt != null ? ' · ~' + c.rtt + ' ms' : '') + (c.downlink != null ? ' · ' + c.downlink + ' Mb/s' : ''), 'rough numbers from the browser']);
+  rows.push(['Platform', 'ok', navigator.platform || '?', (navigator.hardwareConcurrency || '?') + ' cores' + (navigator.deviceMemory ? ', ' + navigator.deviceMemory + ' GB' : '')]);
+  for (const r of rows) trow('brow', r[0], r[1], r[2], r[3]); P1.browser = rows;
+}
+// NAT type: ask two STUN servers for our public address:port. Same port both times = "cone" (direct links across the
+// router possible). Different = "symmetric" (only TURN works across the router; same-Wi-Fi laptops can still link locally).
+function natType() { return new Promise(res => { const out = { srflx: [], host: [], mdns: 0 }; let pc; try { pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }, { urls: 'stun:global.stun.twilio.com:3478' }] }); } catch (e) { return res({ err: e.message }); }
+  pc.createDataChannel('x'); pc.onicecandidate = e => { if (!e.candidate) return; const c = e.candidate; if (c.type === 'srflx') out.srflx.push({ ip: c.address, port: c.port, related: c.relatedAddress + ':' + c.relatedPort, via: c.candidate.split(' ')[4] }); if (c.type === 'host') { out.host.push(c.address || '?'); if (/\.local$/.test(c.address || '')) out.mdns++; } };
+  pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') fin(); }; const fin = () => { try { pc.close(); } catch (e) { } res(out); };
+  pc.createOffer().then(o => pc.setLocalDescription(o)).catch(e => res({ err: e.message })); setTimeout(fin, 8000); }); }
+async function natRows() {
+  const n = await natType(); P1.nat = n;
+  if (n.err) { trow('nat', 'NAT test', 'bad', 'failed', n.err); return; }
+  const ports = [...new Set(n.srflx.map(s => s.port))], ips = [...new Set(n.srflx.map(s => s.ip))];
+  trow('nat', 'Public address seen by STUN', n.srflx.length ? 'ok' : 'bad', n.srflx.length ? ips.join(', ') : 'none (STUN blocked)', n.srflx.map(s => s.ip + ':' + s.port).join('  '));
+  if (n.srflx.length >= 2) trow('nat', 'Router type', ports.length === 1 ? 'ok' : 'warn', ports.length === 1 ? 'cone NAT (friendly)' : 'symmetric NAT (unfriendly)', ports.length === 1 ? 'direct links across this router are possible' : 'two laptops on DIFFERENT networks cannot link directly without TURN; on the SAME Wi-Fi they still can, via local addresses');
+  trow('nat', 'Local addresses offered', n.host.length ? 'ok' : 'bad', n.host.length ? n.host.length + ' found' : 'none', n.mdns ? n.mdns + ' hidden as ".local" names (Chrome privacy) - the other laptop must be able to resolve those over the Wi-Fi (mDNS/Bonjour)' : n.host.join(', '));
+}
+// loopback: two connections in this page, host-candidates only (no servers) - proves WebRTC + mDNS work on this machine
+function loopback() { return new Promise(res => { const t0 = Date.now(); let a, b; try { a = new RTCPeerConnection({}); b = new RTCPeerConnection({}); } catch (e) { return res({ ok: false, det: 'WebRTC unavailable: ' + e.message }); }
+  const dc = a.createDataChannel('t'); let done = false; const fin = (ok, det) => { if (done) return; done = true; try { a.close(); b.close(); } catch (e) { } res({ ok, det, ms: Date.now() - t0 }); };
+  a.onicecandidate = e => { if (e.candidate) b.addIceCandidate(e.candidate).catch(() => { }); }; b.onicecandidate = e => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => { }); };
+  b.ondatachannel = e => { e.channel.onmessage = m => { if (m.data === 'hi') e.channel.send('yo'); }; };
+  dc.onopen = () => dc.send('hi'); dc.onmessage = m => { if (m.data === 'yo') fin(true, 'two halves linked inside this browser (' + (Date.now() - t0) + ' ms)'); };
+  a.oniceconnectionstatechange = () => { if (a.iceConnectionState === 'failed') fin(false, 'ICE failed inside this browser - local addresses (.local names) could not be resolved; mDNS may be blocked on this laptop'); };
+  a.createOffer().then(o => a.setLocalDescription(o)).then(() => b.setRemoteDescription(a.localDescription)).then(() => b.createAnswer()).then(an => b.setLocalDescription(an)).then(() => a.setRemoteDescription(b.localDescription)).catch(e => fin(false, 'setup failed: ' + e.message));
+  setTimeout(() => fin(false, 'no link after 10 s'), 10000); }); }
+async function runPart1() {
+  const b = document.getElementById('run'); b.disabled = true; document.getElementById('verdict').textContent = 'Running part 1…';
+  for (const id of ['brow', 'nat', 'loop']) document.getElementById(id).innerHTML = '';
+  await browserInfo(); const [lp] = await Promise.all([loopback(), natRows()]); P1.loop = lp; trow('loop', 'Loopback direct link', lp.ok ? 'ok' : 'bad', lp.ok ? 'OK' : 'FAILED', lp.det);
+  await runAll();   // the route scan (fills #verdict, #now, #alt, #host, #rep)
+  buildReport(); b.disabled = false;
+}
+// ================= part 2: pair test through the public brokers
+const PAIR = { log: [], state: 'idle' };
+const plog = (m) => { const line = ((Date.now() - (PAIR.t0 || Date.now())) / 1000).toFixed(1) + 's  ' + m; PAIR.log.push(line); const el = document.getElementById('plog'); el.textContent = PAIR.log.join('\n'); el.scrollTop = 1e9; };
+const pv = t => { document.getElementById('pairv').innerHTML = t; };
+function mqClient(url, topic, onMsg) { return new Promise(res => { let s; try { s = new WebSocket(url, 'mqtt'); } catch (e) { return res(null); } s.binaryType = 'arraybuffer'; const cid = 'btlpair' + rid(); let ok = false;
+  const api = { url, send: m => { try { s.send(mqPkt(0x30, [...mqStr(topic), ...enc.encode(JSON.stringify(m))])); } catch (e) { } }, close: () => { try { s.close(); } catch (e) { } } };
+  s.onopen = () => s.send(mqPkt(0x10, [...mqStr('MQTT'), 4, 2, 0, 60, ...mqStr(cid)]));
+  const st = {}; s.onmessage = e => mqFeed(st, e.data, (b, hdr) => { const t = b[0] & 0xf0; if (t === 0x20) s.send(mqPkt(0x82, [0, 1, ...mqStr(topic), 0])); else if (t === 0x90) { ok = true; res(api); } else if (t === 0x30) { try { onMsg(JSON.parse(mqPub(b, hdr))); } catch (x) { } } });
+  s.onerror = () => { if (!ok) res(null); }; s.onclose = () => { if (!ok) res(null); }; setTimeout(() => { if (!ok) res(null); }, 10000); }); }
+async function pair(role, code) {
+  PAIR.t0 = Date.now(); PAIR.log = []; PAIR.role = role; PAIR.code = code; PAIR.state = 'running'; PAIR.result = null;
+  const me = rid(); let other = null; const topic = 'btl-pair/' + code; const cls = [];
+  pv('Connecting to the brokers…'); plog(role + ' · code ' + code);
+  const got = new Set(); const seen = m => { if (!m || m.from === me) return; if (m.id && got.has(m.id)) return; if (m.id) got.add(m.id); handle(m); };
+  const urls = window.BTL_PAIR_BROKERS || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'ws://broker.emqx.io:8083/mqtt', 'ws://broker.hivemq.com:8000/mqtt', 'wss://broker-cn.emqx.io:8084/mqtt'];
+  const cs = (await Promise.all(urls.map(u => mqClient(u, topic, seen)))).filter(Boolean); cls.push(...cs);
+  plog('brokers connected: ' + (cs.length ? cs.map(c => c.url.replace(/^wss?:\/\//, '').replace(/:.*/, '')).join(', ') : 'NONE'));
+  if (!cs.length) { pv('⛔ No broker reachable - the two pages cannot even find each other on this network.'); PAIR.state = 'done'; buildReport(); return; }
+  const send = m => { m.from = me; m.id = rid(); for (const c of cs) c.send(m); };
+  let pc = null, dcx = null, linked = false, t0 = Date.now();
+  const stats = async () => { try { const st = await pc.getStats(); let pair = null; st.forEach(r => { if (r.type === 'transport' && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId); }); if (!pair) st.forEach(r => { if (r.type === 'candidate-pair' && (r.selected || r.nominated) && r.state === 'succeeded') pair = r; }); if (!pair) return 'no selected pair'; const l = st.get(pair.localCandidateId), r = st.get(pair.remoteCandidateId); return `local ${l.candidateType} ${l.address || l.ip || '?'}:${l.port} ↔ remote ${r.candidateType} ${r.address || r.ip || '?'}:${r.port} · ${pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) + ' ms' : ''}`; } catch (e) { return 'stats unavailable'; } };
+  const pairs = async () => { try { const st = await pc.getStats(); const out = []; st.forEach(r => { if (r.type === 'candidate-pair') { const l = st.get(r.localCandidateId), rr = st.get(r.remoteCandidateId); out.push(`${l ? l.candidateType : '?'}→${rr ? rr.candidateType : '?'}:${r.state}`); } }); return out.join(' '); } catch (e) { return ''; } };
+  const newPc = () => { const p = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }, TURN, { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }], iceCandidatePoolSize: 2 });
+    const kinds = {}; p.onicecandidate = e => { if (e.candidate) { const k = e.candidate.type || '?'; kinds[k] = (kinds[k] || 0) + 1; } else plog('my candidates: ' + (Object.entries(kinds).map(([k, v]) => k + '×' + v).join(' ') || 'none') + (/\.local/.test(p.localDescription && p.localDescription.sdp || '') ? ' (local ones hidden as .local names)' : '')); };
+    p.oniceconnectionstatechange = async () => { plog('ice: ' + p.iceConnectionState + (p.iceConnectionState === 'checking' ? '' : ' · ' + await pairs())); if (p.iceConnectionState === 'failed') { PAIR.result = { ok: false, why: 'ICE failed' }; pv('⛔ <b>Direct link FAILED</b>: the two laptops found each other and exchanged addresses, but no route between them worked. ' + (P1.nat && P1.nat.mdns ? 'Local addresses were hidden as .local names - if the Wi-Fi blocks mDNS/Bonjour the laptops cannot resolve each other, and the TURN relay is blocked. ' : '') + 'This is the Wi-Fi, not the game.'); PAIR.state = 'done'; buildReport(); } };
+    p.onconnectionstatechange = () => plog('connection: ' + p.connectionState); return p; };
+  const gather = p => new Promise(res => { if (p.iceGatheringState === 'complete') return res(); const t = setTimeout(res, 3000); p.addEventListener('icegatheringstatechange', () => { if (p.iceGatheringState === 'complete') { clearTimeout(t); res(); } }); });
+  const wire = ch => { dcx = ch; ch.onopen = async () => { linked = true; plog('DATA CHANNEL OPEN after ' + (Date.now() - t0) + ' ms · ' + await stats()); const rtts = []; let n = 0, at = 0; const ping = () => { if (n >= 10) { const med = rtts.slice().sort((a, b) => a - b)[Math.floor(rtts.length / 2)]; plog('direct link ping: median ' + med + ' ms, best ' + Math.min(...rtts) + ', worst ' + Math.max(...rtts)); PAIR.result = { ok: true, ms: med }; pv('✅ <b>Direct link WORKS between these two laptops</b> - ' + med + ' ms. The Wi-Fi allows it; if the game still shows BACKUP LINK, the problem is in the game\'s handshake and Claude can fix it from this log.'); PAIR.state = 'done'; buildReport(); return; } n++; at = Date.now(); ch.send('p' + role + n); }; ch.onmessage = e => { if (e.data === 'p' + role + n) { rtts.push(Date.now() - at); setTimeout(ping, 80); } else if (/^p(create|join)\d+$/.test(e.data)) ch.send(e.data); }; setTimeout(ping, 100); }; ch.onmessage = e => { if (/^p(create|join)\d+$/.test(e.data)) { try { ch.send(e.data); } catch (x) { } } }; };
+  async function handle(m) {
+    if (m.t === 'hello') { if (!other) { other = m.from; plog('other laptop found (' + m.role + ')'); if (role === 'join') { pc = newPc(); t0 = Date.now(); wire(pc.createDataChannel('g', { ordered: false, maxRetransmits: 3 })); const o = await pc.createOffer(); await pc.setLocalDescription(o); await gather(pc); plog('offer sent (' + (pc.localDescription.sdp.match(/a=candidate/g) || []).length + ' candidates inside)'); send({ t: 'offer', sdp: pc.localDescription }); pv('Offer sent · waiting for the answer…'); } else pv('Other laptop found · waiting for its offer…'); } send({ t: 'hello', role }); }
+    if (m.t === 'offer' && role === 'create' && !pc) { plog('offer received (' + (m.sdp.sdp.match(/a=candidate/g) || []).length + ' candidates inside)'); pc = newPc(); t0 = Date.now(); pc.ondatachannel = e => wire(e.channel); await pc.setRemoteDescription(m.sdp); const a = await pc.createAnswer(); await pc.setLocalDescription(a); await gather(pc); plog('answer sent (' + (pc.localDescription.sdp.match(/a=candidate/g) || []).length + ' candidates inside)'); send({ t: 'answer', sdp: pc.localDescription }); pv('Answer sent · checking routes…'); }
+    if (m.t === 'answer' && role === 'join' && pc && pc.signalingState === 'have-local-offer') { plog('answer received (' + (m.sdp.sdp.match(/a=candidate/g) || []).length + ' candidates inside)'); await pc.setRemoteDescription(m.sdp); pv('Answer received · checking routes…'); }
+  }
+  send({ t: 'hello', role }); const hello = setInterval(() => { if (!other) send({ t: 'hello', role }); else clearInterval(hello); }, 1500);
+  setTimeout(() => { if (PAIR.state !== 'done') { if (!other) { pv('⛔ The other laptop was never heard. Is the page open there with the same code, on the same network?'); plog('timeout: other laptop never heard'); } else if (!linked) { pv('⛔ <b>Direct link did not open in 45 s</b> (' + (pc ? 'ice ' + pc.iceConnectionState : 'no offer exchanged') + '). See the log. This is the Wi-Fi, not the game.'); plog('timeout without a link'); } PAIR.state = 'done'; buildReport(); } clearInterval(hello); }, 45000);
+}
+document.getElementById('pcreate').onclick = () => { const code = Array.from({ length: 4 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ'[Math.floor(Math.random() * 23)]).join(''); document.getElementById('pbig').textContent = code; document.getElementById('pcode').value = code; pair('create', code); };
+document.getElementById('pjoin').onclick = () => { const code = document.getElementById('pcode').value.trim().toUpperCase(); if (code.length !== 4) return alert('Type the 4-letter code from the other laptop'); document.getElementById('pbig').textContent = code; pair('join', code); };
+// ================= report
+function buildReport() {
+  const lines = ['BTL Wi-Fi check (everything) · ' + new Date().toString(), 'Browser: ' + navigator.userAgent, 'Page: ' + location.href.slice(0, 60), ''];
+  if (P1.browser) { lines.push('== Part 1: this laptop'); for (const r of P1.browser) lines.push(r[0] + ': ' + r[2] + (r[3] ? ' (' + r[3] + ')' : '')); }
+  if (P1.nat) { const n = P1.nat; lines.push('NAT: srflx ' + (n.srflx || []).map(s => s.ip + ':' + s.port).join(' ') + ' · host ' + (n.host || []).join(' ') + ' · mdns ' + (n.mdns || 0)); }
+  if (P1.loop) lines.push('Loopback: ' + (P1.loop.ok ? 'OK' : 'FAILED') + ' - ' + P1.loop.det);
+  const R = results; if (Object.keys(R).length) { lines.push('', '== Routes'); for (const t of game.concat(alt)) { const r = R[t.id]; if (!r) continue; lines.push((r.ok ? (r.warn ? 'PARTLY ' : 'OK      ') : 'BLOCKED ') + (r.rtt != null ? String(r.rtt).padStart(5) + ' ms  ' : '         ') + t.name + ' — ' + r.det); } lines.push(''); hosts.forEach((h, i) => { if (R['h' + i]) lines.push((R['h' + i].ok ? 'OK      ' : 'BLOCKED ') + h[0] + ' — ' + R['h' + i].det); }); lines.push('', 'Verdict: ' + document.getElementById('verdict').innerText.replace(/\n/g, ' ')); }
+  if (PAIR.log.length) { lines.push('', '== Part 2: pair test (' + PAIR.role + ' ' + PAIR.code + ')'); lines.push(...PAIR.log); lines.push('Result: ' + document.getElementById('pairv').innerText); }
+  document.getElementById('rep').value = lines.join('\n');
+}
+document.getElementById('run').onclick = runPart1;
+document.getElementById('copy').onclick = async () => { buildReport(); const rep = document.getElementById('rep'); rep.select(); try { await navigator.clipboard.writeText(rep.value); document.getElementById('copy').textContent = 'Copied!'; } catch (e) { document.execCommand('copy'); } };
+</script></body></html>
