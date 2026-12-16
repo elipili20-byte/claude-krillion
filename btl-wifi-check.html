@@ -22,6 +22,7 @@ small{color:#a0a8c0}.big{font-size:28px;letter-spacing:6px;color:#ffd23f;font-we
 <div id="verdict">Press <b>Run part 1</b>.</div>
 <div class="box"><b>Browser &amp; WebRTC</b><table><tbody id="brow"></tbody></table></div>
 <div class="box"><b>Router / NAT type</b> <small>(decides whether two laptops can link across the school's router)</small><table><tbody id="nat"></tbody></table></div>
+<div class="box"><b>Relay (TURN) servers</b> <small>(a relay is the fallback when laptop-to-laptop is blocked - any one of these working means a fast RELAY LINK at school)</small><table><tbody id="turn"></tbody></table></div>
 <div class="box"><b>Direct link on this laptop alone</b> <small>(two halves of the game inside this one browser - if this fails, no direct link can ever work here)</small><table><tbody id="loop"></tbody></table></div>
 <h2>Routes the game uses today</h2><table><thead><tr><th style="width:38%">Route</th><th style="width:12%">Result</th><th style="width:14%">Round trip</th><th>Details</th></tr></thead><tbody id="now"></tbody></table>
 <h2>Other public routes</h2><table><thead><tr><th style="width:38%">Route</th><th style="width:12%">Result</th><th style="width:14%">Round trip</th><th>Details</th></tr></thead><tbody id="alt"></tbody></table>
@@ -194,10 +195,24 @@ function loopback() { return new Promise(res => { const t0 = Date.now(); let a, 
   a.oniceconnectionstatechange = () => { if (a.iceConnectionState === 'failed') fin(false, 'ICE failed inside this browser - local addresses (.local names) could not be resolved; mDNS may be blocked on this laptop'); };
   a.createOffer().then(o => a.setLocalDescription(o)).then(() => b.setRemoteDescription(a.localDescription)).then(() => b.createAnswer()).then(an => b.setLocalDescription(an)).then(() => a.setRemoteDescription(b.localDescription)).catch(e => fin(false, 'setup failed: ' + e.message));
   setTimeout(() => fin(false, 'no link after 10 s'), 10000); }); }
+// each TURN server on its own: does it hand us a relay address (and how fast)?
+const TURNS = [
+  ['Metered · global.relay.metered.ca (udp/tcp 80, 443)', { urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'], username: 'd2e1eb1e6b3c2a21b700e682', credential: 'bPTT+qw2AgHpCl6E' }],
+  ['OpenRelay · openrelay.metered.ca (80, 443)', { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }],
+  ['PeerJS · us-0.turn.peerjs.com (udp 3478)', { urls: ['turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }],
+  ['PeerJS · us-0.turn.peerjs.com (tcp 3478)', { urls: ['turn:us-0.turn.peerjs.com:3478?transport=tcp'], username: 'peerjs', credential: 'peerjsp' }],
+  ['PeerJS · eu-0.turn.peerjs.com (udp 3478)', { urls: ['turn:eu-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }],
+  ['PeerJS · eu-0.turn.peerjs.com (tcp 3478)', { urls: ['turn:eu-0.turn.peerjs.com:3478?transport=tcp'], username: 'peerjs', credential: 'peerjsp' }],
+];
+function turnTest(server) { return new Promise(res => { const t0 = Date.now(); let pc; try { pc = new RTCPeerConnection({ iceServers: [server], iceTransportPolicy: 'relay' }); } catch (e) { return res({ ok: false, det: e.message }); }
+  let got = null; pc.createDataChannel('t'); pc.onicecandidate = e => { if (e.candidate && e.candidate.type === 'relay' && !got) { got = { ms: Date.now() - t0, ip: e.candidate.address, proto: e.candidate.protocol }; } };
+  const fin = () => { try { pc.close(); } catch (e) { } res(got ? { ok: true, det: 'relay address given in ' + got.ms + ' ms (' + got.proto + ' ' + got.ip + ')' } : { ok: false, det: 'no relay address in 8 s (blocked, or the server refused)' }); };
+  pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') fin(); }; pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => fin()); setTimeout(fin, 8000); }); }
+async function turnRows() { P1.turn = []; await Promise.all(TURNS.map(async ([name, srv]) => { const r = await turnTest(srv); P1.turn.push([name, r]); trow('turn', name, r.ok ? 'ok' : 'bad', r.ok ? 'OK' : 'BLOCKED', r.det); })); }
 async function runPart1() {
   const b = document.getElementById('run'); b.disabled = true; document.getElementById('verdict').textContent = 'Running part 1…';
-  for (const id of ['brow', 'nat', 'loop']) document.getElementById(id).innerHTML = '';
-  await browserInfo(); const [lp] = await Promise.all([loopback(), natRows()]); P1.loop = lp; trow('loop', 'Loopback direct link', lp.ok ? 'ok' : 'bad', lp.ok ? 'OK' : 'FAILED', lp.det);
+  for (const id of ['brow', 'nat', 'loop', 'turn']) document.getElementById(id).innerHTML = '';
+  await browserInfo(); const [lp] = await Promise.all([loopback(), natRows(), turnRows()]); P1.loop = lp; trow('loop', 'Loopback direct link', lp.ok ? 'ok' : 'bad', lp.ok ? 'OK' : 'FAILED', lp.det);
   await runAll();   // the route scan (fills #verdict, #now, #alt, #host, #rep)
   buildReport(); b.disabled = false;
 }
@@ -245,6 +260,7 @@ function buildReport() {
   if (P1.browser) { lines.push('== Part 1: this laptop'); for (const r of P1.browser) lines.push(r[0] + ': ' + r[2] + (r[3] ? ' (' + r[3] + ')' : '')); }
   if (P1.nat) { const n = P1.nat; lines.push('NAT: srflx ' + (n.srflx || []).map(s => s.ip + ':' + s.port).join(' ') + ' · host ' + (n.host || []).join(' ') + ' · mdns ' + (n.mdns || 0)); }
   if (P1.loop) lines.push('Loopback: ' + (P1.loop.ok ? 'OK' : 'FAILED') + ' - ' + P1.loop.det);
+  if (P1.turn) for (const [n, r] of P1.turn) lines.push('TURN ' + (r.ok ? 'OK      ' : 'BLOCKED ') + n + ' — ' + r.det);
   const R = results; if (Object.keys(R).length) { lines.push('', '== Routes'); for (const t of game.concat(alt)) { const r = R[t.id]; if (!r) continue; lines.push((r.ok ? (r.warn ? 'PARTLY ' : 'OK      ') : 'BLOCKED ') + (r.rtt != null ? String(r.rtt).padStart(5) + ' ms  ' : '         ') + t.name + ' — ' + r.det); } lines.push(''); hosts.forEach((h, i) => { if (R['h' + i]) lines.push((R['h' + i].ok ? 'OK      ' : 'BLOCKED ') + h[0] + ' — ' + R['h' + i].det); }); lines.push('', 'Verdict: ' + document.getElementById('verdict').innerText.replace(/\n/g, ' ')); }
   if (PAIR.log.length) { lines.push('', '== Part 2: pair test (' + PAIR.role + ' ' + PAIR.code + ')'); lines.push(...PAIR.log); lines.push('Result: ' + document.getElementById('pairv').innerText); }
   document.getElementById('rep').value = lines.join('\n');
