@@ -21,6 +21,19 @@ export default {
       catch (e) { return new Response('relay fetch threw: ' + (e && e.message)); }
     }
     if (!env.RELAY) return new Response('RELAY binding missing - add a Service binding named RELAY (service: claude-krillion) in Settings > Bindings, then redeploy', { status: 500 });
+    // WebSockets: hold the player's socket here and pipe it to a socket opened on the relay (passing the relay's
+    // own socket straight back through Pages doesn't work), both directions, closing both together.
+    if ((request.headers.get('Upgrade') || '').toLowerCase() === 'websocket') {
+      let up; try { up = await env.RELAY.fetch(new Request(request.url, { headers: { Upgrade: 'websocket' } })); } catch (e) { return new Response('relay error: ' + (e && e.message), { status: 502 }); }
+      const back = up.webSocket; if (!back) return new Response('relay refused: ' + up.status, { status: 502 });
+      back.accept(); const [client, mine] = Object.values(new WebSocketPair()); mine.accept();
+      mine.addEventListener('message', e => { try { back.send(e.data); } catch (x) { } });
+      back.addEventListener('message', e => { try { mine.send(e.data); } catch (x) { } });
+      const shut = (w, code, why) => { try { w.close(code && code !== 1005 && code !== 1006 ? code : 1000, why || ''); } catch (x) { } };
+      mine.addEventListener('close', e => shut(back, e.code, e.reason)); back.addEventListener('close', e => shut(mine, e.code, e.reason));
+      mine.addEventListener('error', () => shut(back)); back.addEventListener('error', () => shut(mine));
+      return new Response(null, { status: 101, webSocket: client });
+    }
     try { return await env.RELAY.fetch(request); } catch (e) { return new Response('relay error: ' + (e && e.message), { status: 502 }); }
   },
 };
