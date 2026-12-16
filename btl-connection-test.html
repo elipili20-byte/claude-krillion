@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Behind The Line · connection test</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;background:#1a1c2c;color:#f4f4f4;margin:0;padding:24px;max-width:860px}
+h1{font-size:20px;margin:0 0 4px}p{margin:6px 0}.sub{color:#a0a8c0}
+table{border-collapse:collapse;width:100%;margin:16px 0}td,th{padding:8px 10px;border-bottom:1px solid #333a55;text-align:left;vertical-align:top}th{color:#a0a8c0;font-weight:600}
+.ok{color:#5ee37c;font-weight:700}.bad{color:#ff6b6b;font-weight:700}.wait{color:#ffd23f}.warn{color:#ffb347;font-weight:700}
+button{font:inherit;padding:10px 16px;background:#ffd23f;color:#1a1c2c;border:0;border-radius:6px;font-weight:700;cursor:pointer;margin-right:8px}
+button.g{background:#444c6e;color:#fff}
+#verdict{background:#262a44;padding:14px 16px;border-radius:8px;margin:16px 0;font-size:16px}
+textarea{width:100%;height:160px;background:#0f1120;color:#cfd3e6;border:1px solid #333a55;font:12px/1.4 monospace;padding:8px;box-sizing:border-box}
+small{color:#a0a8c0}
+</style></head><body>
+<h1>Behind The Line · connection test</h1>
+<p class="sub">Checks every route the game can use from this network. Takes about 20 seconds. When it finishes, press <b>Copy report</b> and paste it to Claude.</p>
+<p><button id="run">Run the test</button><button class="g" id="copy" disabled>Copy report</button></p>
+<div id="verdict">Press <b>Run the test</b>.</div>
+<table><thead><tr><th style="width:34%">Route</th><th style="width:14%">Result</th><th>Details</th></tr></thead><tbody id="rows"></tbody></table>
+<textarea id="rep" readonly placeholder="The report appears here when the test finishes."></textarea>
+<p><small>Nothing here is sent anywhere; the report only goes where you paste it.</small></p>
+<script>
+const RELAY = 'btl-relay.onrender.com';
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt', 'wss://mqtt.eclipseprojects.io:443/mqtt'];
+const TURN = { urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'], username: 'd2e1eb1e6b3c2a21b700e682', credential: 'bPTT+qw2AgHpCl6E' };
+const tests = [
+  { id: 'https', name: 'Game server · web (HTTPS)', why: 'needed to wake the server and for the update check', run: () => timed(fetch('https://' + RELAY + '/ping?t=' + Date.now(), { cache: 'no-store' }).then(r => r.text()).then(t => /pong/.test(t) ? 'answered "pong"' : 'odd answer: ' + t.slice(0, 40))) },
+  { id: 'room', name: 'Game server · match link (WSS)', why: 'the fast link two players use at school', run: () => ws('wss://' + RELAY + '/?room=TEST' + Math.random().toString(36).slice(2, 6).toUpperCase(), s => { s.send('?'); }, (d) => d === '!' ? 'ping answered' : null) },
+  { id: 'hub', name: 'Game server · friends (WSS)', why: 'friends list, invites', run: () => ws('wss://' + RELAY + '/hub', s => { s.send(JSON.stringify({ t: 'hi', pid: 'contest' + Math.random().toString(36).slice(2, 8), name: 'Test' })); }, d => { try { const m = JSON.parse(d); return m.t === 'hi' && m.ok ? 'hub answered' : null; } catch (e) { return null; } }) },
+  ...BROKERS.map((u, i) => ({ id: 'mq' + i, name: 'Backup broker ' + (i + 1) + ' · ' + u.replace(/^wss:\/\//, '').replace(/:.*/, ''), why: 'public backup when the game server is blocked', run: () => ws(u, null, null, 'mqtt') })),
+  { id: 'sb', name: 'Supabase (game room list)', why: 'used by Play a friend to meet up', run: () => timed(fetch('https://qhmxbjpmjjwrqfjiofmt.supabase.co/rest/v1/', { mode: 'no-cors', cache: 'no-store' }).then(() => 'reachable')) },
+  { id: 'peer', name: 'PeerJS (direct-link helper)', why: 'second path for a direct link', run: () => ws('wss://0.peerjs.com/peerjs?key=peerjs&id=btltest' + Math.random().toString(36).slice(2, 8) + '&token=t&version=1', null, d => /OPEN/.test(d) ? 'answered' : null) },
+  { id: 'gh', name: 'GitHub (updates, anti-cheat list)', why: 'version check + the online config file', run: () => timed(fetch('https://api.github.com/repos/elipili20-byte/claude-krillion/contents?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? 'reachable' : 'HTTP ' + r.status)) },
+  { id: 'ice', name: 'Direct link (STUN / TURN relay)', why: 'DIRECT LINK and RELAY LINK badges', run: ice },
+];
+const rows = document.getElementById('rows'), verdict = document.getElementById('verdict'), rep = document.getElementById('rep');
+const results = {};
+function row(t) { const tr = document.createElement('tr'); tr.id = 'r-' + t.id; tr.innerHTML = `<td>${t.name}<br><small>${t.why}</small></td><td class="wait">…</td><td class="d"></td>`; rows.appendChild(tr); }
+function set(id, cls, txt, det) { const tr = document.getElementById('r-' + id); tr.children[1].className = cls; tr.children[1].textContent = txt; tr.children[2].textContent = det || ''; }
+function timed(p, ms = 10000) { const t0 = Date.now(); return Promise.race([p.then(v => ({ ok: true, det: v + ' · ' + (Date.now() - t0) + ' ms' })), new Promise(r => setTimeout(() => r({ ok: false, det: 'no answer after ' + ms / 1000 + ' s (blocked or very slow)' }), ms))]).catch(e => ({ ok: false, det: 'failed: ' + (e && e.message || e) }));
+}
+function ws(url, onOpen, onMsg, proto) {
+  return new Promise(res => { const t0 = Date.now(); let s; try { s = proto ? new WebSocket(url, proto) : new WebSocket(url); } catch (e) { return res({ ok: false, det: 'cannot open: ' + e.message }); }
+    let done = false; const fin = (ok, det) => { if (done) return; done = true; try { s.close(); } catch (e) { } res({ ok, det: det + ' · ' + (Date.now() - t0) + ' ms' }); };
+    s.onopen = () => { if (onOpen) onOpen(s); else fin(true, 'connected'); if (onOpen && !onMsg) fin(true, 'connected'); };
+    s.onmessage = e => { if (onMsg) { const r = onMsg(String(e.data)); if (r) fin(true, r); } };
+    s.onerror = () => { setTimeout(() => fin(false, 'connection refused (blocked by this network, or the site is down)'), 50); };
+    s.onclose = e => fin(false, 'closed before answering (code ' + e.code + ')');
+    setTimeout(() => fin(false, 'no answer after 10 s'), 10000); });
+}
+function ice() {
+  return new Promise(res => { const t0 = Date.now(); let pc; try { pc = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }, TURN] }); } catch (e) { return res({ ok: false, det: 'WebRTC unavailable: ' + e.message }); }
+    const kinds = new Set(); pc.createDataChannel('t');
+    pc.onicecandidate = e => { if (e.candidate) { const m = / typ (\w+)/.exec(e.candidate.candidate); if (m) kinds.add(m[1]); } };
+    const fin = () => { try { pc.close(); } catch (e) { } const k = [...kinds]; const srflx = k.includes('srflx'), relay = k.includes('relay');
+      res({ ok: srflx || relay, warn: !relay, det: (relay ? 'TURN relay OK' : 'TURN relay NOT reachable') + ', ' + (srflx ? 'STUN OK' : 'STUN blocked') + ' (' + (k.join(', ') || 'no candidates') + ') · ' + (Date.now() - t0) + ' ms' }); };
+    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') fin(); };
+    pc.createOffer().then(o => pc.setLocalDescription(o)).catch(e => res({ ok: false, det: 'offer failed: ' + e.message }));
+    setTimeout(fin, 12000); });
+}
+async function runAll() {
+  document.getElementById('run').disabled = true; document.getElementById('copy').disabled = true; rows.innerHTML = ''; rep.value = ''; verdict.textContent = 'Testing…';
+  tests.forEach(row);
+  await Promise.all(tests.map(async t => { const r = await t.run(); results[t.id] = r; set(t.id, r.ok ? (r.warn ? 'warn' : 'ok') : 'bad', r.ok ? (r.warn ? 'PARTLY' : 'OK') : 'BLOCKED', r.det); }));
+  const R = results, brokers = BROKERS.filter((u, i) => R['mq' + i].ok).length;
+  let v = [];
+  if (R.room.ok) v.push('✅ The game server works here: two players on this network should get a BTL SERVER link.');
+  else if (R.https.ok) v.push('⚠️ The server answers on the web but its game link (WebSocket) is cut off — this network blocks WebSockets to it.');
+  else v.push('⛔ The game server is blocked on this network (both web and game link).');
+  if (!R.room.ok) v.push(brokers ? `✅ ${brokers} of ${BROKERS.length} backup brokers work, so BACKUP LINK and friends still get through (slower).` : '⛔ All backup brokers are blocked too — no route for multiplayer on this network.');
+  if (!R.hub.ok && brokers) v.push('Friends list will use the backup route.');
+  if (!R.ice.ok) v.push('⛔ No direct link possible (STUN and TURN blocked): no DIRECT LINK / RELAY LINK, only server or backup.'); else if (R.ice.warn) v.push('⚠️ STUN works but the TURN relay is blocked: direct links only when both routers allow it.');
+  if (!R.sb.ok) v.push('⚠️ Supabase blocked: Play a friend must meet through the server or brokers (it does this on its own).');
+  if (!R.gh.ok) v.push('⚠️ GitHub blocked: no update check here, and real-team rosters may fail to load.');
+  verdict.innerHTML = v.map(x => '<p>' + x + '</p>').join('');
+  const lines = ['BTL connection test · ' + new Date().toString(), 'Browser: ' + navigator.userAgent, 'Page: ' + location.href.slice(0, 80), ''];
+  for (const t of tests) lines.push((R[t.id].ok ? (R[t.id].warn ? 'PARTLY ' : 'OK      ') : 'BLOCKED ') + t.name + ' — ' + R[t.id].det);
+  lines.push('', 'Verdict: ' + v.join(' '));
+  rep.value = lines.join('\n'); document.getElementById('copy').disabled = false; document.getElementById('run').disabled = false;
+}
+document.getElementById('run').onclick = runAll;
+document.getElementById('copy').onclick = async () => { rep.select(); try { await navigator.clipboard.writeText(rep.value); document.getElementById('copy').textContent = 'Copied!'; } catch (e) { document.execCommand('copy'); } };
+</script>
+</body></html>
