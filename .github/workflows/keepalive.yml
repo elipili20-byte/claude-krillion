@@ -1,0 +1,13 @@
+# Keeps the Behind The Line relay (btl-relay on Render) awake by pinging it every 10 minutes.
+# Render's free plan puts the server to sleep after 15 idle minutes; this stops that.
+name: Keep relay awake
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the relay
+        run: curl -fsS --max-time 60 https://btl-relay.onrender.com/ping || echo "relay did not answer (it may be waking up)"
